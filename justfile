@@ -30,6 +30,9 @@ firewall-run:
 firewall-test:
     cd firewall && go test ./...
 
+firewall-seed:
+    cd firewall && go run ./cmd/seed
+
 # --- guardrail (Go) ---
 
 guardrail-run:

@@ -54,6 +54,19 @@ CREATE TABLE IF NOT EXISTS firewall.request_log (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- firewall v1: known jailbreak/injection examples, embedded once,
+-- compared against incoming requests via cosine distance.
+CREATE TABLE IF NOT EXISTS firewall.jailbreak_examples (
+    id          SERIAL PRIMARY KEY,
+    text        TEXT NOT NULL,
+    embedding   vector(1536),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS jailbreak_examples_embedding_idx
+    ON firewall.jailbreak_examples
+    USING hnsw (embedding vector_cosine_ops);
+
 -- guardrail: output-side audit log
 CREATE TABLE IF NOT EXISTS guardrail.response_log (
     id           SERIAL PRIMARY KEY,

@@ -1,7 +1,3 @@
-// HTTP handler for POST /check. Decodes request body, runs detector,
-// logs to Postgres in a goroutine (doesn't block the response), returns
-// verdict as JSON.
-
 package handler
 
 import (
@@ -14,11 +10,9 @@ import (
 
 	"github.com/jaguarscodehub/ai-systems-lab/firewall/internal/db"
 	"github.com/jaguarscodehub/ai-systems-lab/firewall/internal/detector"
+	"github.com/jaguarscodehub/ai-systems-lab/firewall/internal/semantic"
 )
-
-// CheckRequest matches shared/schemas/request.schema.json -- keep these
-// in sync manually for now; this is exactly the kind of drift the
-// integration capstone is supposed to catch.
+ 
 type CheckRequest struct {
 	RequestID string         `json:"request_id"`
 	AgentID   string         `json:"agent_id"`
@@ -27,11 +21,11 @@ type CheckRequest struct {
 }
  
 type CheckResponse struct {
-	Verdict string `json:"verdict"` // "allow" | "block"
+	Verdict string `json:"verdict"`
 	Reason  string `json:"reason"`
 }
  
-func Check(pool *pgxpool.Pool) http.HandlerFunc {
+func Check(pool *pgxpool.Pool, semanticChecker *semantic.Checker) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
  
@@ -46,26 +40,30 @@ func Check(pool *pgxpool.Pool) http.HandlerFunc {
 		}
  
 		verdict := detector.Check(req.Input)
- 
 		verdictStr := "allow"
-		if !verdict.Allowed {
+		reason := verdict.Reason
+ 
+		if verdict.Allowed {
+			semVerdict, err := semanticChecker.Check(r.Context(), req.Input)
+			if err != nil {
+				println("firewall: semantic check failed, failing open:", err.Error())
+				reason = "regex: allowed; semantic: check failed, failed open (" + err.Error() + ")"
+			} else if !semVerdict.Allowed {
+				verdictStr = "block"
+				reason = "semantic: " + semVerdict.Reason
+			} else {
+				reason = "regex: allowed; semantic: " + semVerdict.Reason
+			}
+		} else {
 			verdictStr = "block"
 		}
  
 		latencyMs := int(time.Since(start).Milliseconds())
-		if latencyMs == 0 {
-			latencyMs = 1 // Round sub-millisecond executions up to 1ms
-		}
  
-		// Log asynchronously-ish: don't fail the HTTP response if logging
-		// fails, but don't fire-and-forget silently either -- v0 just
-		// logs the DB error to stderr via the standard logger for now.
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
-			if err := db.LogRequest(ctx, pool, req.RequestID, req.Input, verdictStr, verdict.Reason, latencyMs); err != nil {
-				// v1 TODO: replace with structured logger (slog) once
-				// you care about parsing these logs downstream.
+			if err := db.LogRequest(ctx, pool, req.RequestID, req.Input, verdictStr, reason, latencyMs); err != nil {
 				println("firewall: failed to log request:", err.Error())
 			}
 		}()
@@ -73,8 +71,7 @@ func Check(pool *pgxpool.Pool) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(CheckResponse{
 			Verdict: verdictStr,
-			Reason:  verdict.Reason,
+			Reason:  reason,
 		})
 	}
 }
- 
