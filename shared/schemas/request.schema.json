@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "AgentRequest",
+  "description": "Shared wire format between firewall (Go), memory (Python), and guardrail (Go). Update this file when the contract changes -- Go and Python code both read from it.",
+  "type": "object",
+  "required": ["request_id", "agent_id", "input"],
+  "properties": {
+    "request_id": { "type": "string" },
+    "agent_id": { "type": "string" },
+    "input": { "type": "string" },
+    "metadata": { "type": "object" }
+  }
+}
